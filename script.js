@@ -2,6 +2,7 @@ const view = document.querySelector("#curtain");
 const viewCtx = view.getContext("2d", { alpha: false });
 const video = document.querySelector("#camera");
 const cameraButton = document.querySelector("#camera-button");
+const exportButton = document.querySelector("#export-button");
 const statusLine = document.querySelector("#status");
 const panel = document.querySelector(".panel");
 
@@ -418,7 +419,7 @@ window.addEventListener("pointermove", (event) => {
 });
 
 window.addEventListener("pointerdown", (event) => {
-  if (cameraOn || event.target === cameraButton) return;
+  if (cameraOn || event.target === cameraButton || event.target === exportButton) return;
   pointerPosition(event);
   start();
 });
@@ -452,11 +453,13 @@ async function enableCamera() {
     await video.play();
     cameraOn = true;
     previousMotion = null;
+    document.body.classList.add("camera-on");
     cameraButton.textContent = "Turn off camera";
     setStatus("Camera on. Move in front of it and the curtain follows.");
     start();
   } catch (error) {
     cameraOn = false;
+    document.body.classList.remove("camera-on");
     const blocked = error && (error.name === "NotAllowedError" || error.name === "PermissionDeniedError" || error.name === "SecurityError");
     setStatus(
       blocked
@@ -475,6 +478,7 @@ function disableCamera() {
   stream = null;
   video.srcObject = null;
   cameraOn = false;
+  document.body.classList.remove("camera-on");
   previousMotion = null;
   targetX = 0;
   targetY = 0;
@@ -487,6 +491,16 @@ cameraButton.addEventListener("click", () => {
   if (cameraOn) disableCamera();
   else enableCamera();
 });
+
+function exportFrame() {
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+  const link = document.createElement("a");
+  link.href = view.toDataURL("image/jpeg", 0.92);
+  link.download = `tinsel-curtain-${stamp}.jpg`;
+  link.click();
+}
+
+exportButton.addEventListener("click", exportFrame);
 
 strandImage.onload = start;
 strandImage.onerror = () => {

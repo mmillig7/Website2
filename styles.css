@@ -44,6 +44,39 @@ body {
   clip-path: inset(50%);
 }
 
+body.camera-on .panel {
+  display: none;
+}
+
+#export-button {
+  position: fixed;
+  z-index: 2;
+  top: max(1rem, env(safe-area-inset-top));
+  left: max(1rem, env(safe-area-inset-left));
+  padding: 0.38rem 0.72rem;
+  border: 1px solid rgba(227, 230, 234, 0.2);
+  border-radius: 999px;
+  background: rgba(11, 14, 19, 0.72);
+  color: var(--silver);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+#export-button:hover {
+  background: rgba(11, 14, 19, 0.88);
+}
+
+#export-button:focus,
+#export-button:focus-visible {
+  outline: 2px solid var(--silver);
+  outline-offset: 3px;
+}
+
 .panel {
   position: fixed;
   z-index: 2;
