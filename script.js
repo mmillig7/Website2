@@ -1,5 +1,5 @@
 const view = document.querySelector("#curtain");
-const viewCtx = view.getContext("2d");
+const viewCtx = view.getContext("2d", { alpha: false });
 const video = document.querySelector("#camera");
 const cameraButton = document.querySelector("#camera-button");
 const statusLine = document.querySelector("#status");
@@ -7,12 +7,10 @@ const panel = document.querySelector(".panel");
 
 const mask = document.createElement("canvas");
 const maskCtx = mask.getContext("2d");
-const foil = document.createElement("canvas");
-const foilCtx = foil.getContext("2d");
 const cameraFrame = document.createElement("canvas");
-const cameraCtx = cameraFrame.getContext("2d");
-const backFrame = document.createElement("canvas");
-const backCtx = backFrame.getContext("2d");
+const cameraCtx = cameraFrame.getContext("2d", { alpha: false });
+const strandSprite = document.createElement("canvas");
+const strandSpriteCtx = strandSprite.getContext("2d");
 const motion = document.createElement("canvas");
 motion.width = 48;
 motion.height = 36;
@@ -25,8 +23,8 @@ const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 let strands = [];
 let backStrands = [];
-let backBands = [];
 let layoutWidth = 0;
+let bakedHeight = 0;
 let pixelRatio = 1;
 let viewX = 0;
 let viewY = 0;
@@ -37,6 +35,14 @@ let stream = null;
 let previousMotion = null;
 let frameCount = 0;
 let running = false;
+let windTime = 0;
+let lastFrame = 0;
+let windLean = -5.7;
+let windFlutter = 3.8;
+let windPace = 0.53;
+let windTravel = -1;
+let panelX = "";
+let panelY = "";
 
 function setStatus(message) {
   statusLine.textContent = message;
@@ -46,9 +52,14 @@ function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
 }
 
+function bufferRatio(width) {
+  const cap = Math.min(window.devicePixelRatio || 1, 1);
+  return Math.min(cap, 1400 / width);
+}
+
 function resizeCanvas(canvas, ctx, width, height, dpr) {
-  const bufferWidth = Math.round(width * dpr);
-  const bufferHeight = Math.round(height * dpr);
+  const bufferWidth = Math.max(1, Math.round(width * dpr));
+  const bufferHeight = Math.max(1, Math.round(height * dpr));
   if (canvas.width !== bufferWidth || canvas.height !== bufferHeight) {
     canvas.width = bufferWidth;
     canvas.height = bufferHeight;
@@ -56,8 +67,22 @@ function resizeCanvas(canvas, ctx, width, height, dpr) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
 
+function bakeStrand(height) {
+  const spriteHeight = Math.max(1, Math.round(height));
+  if (bakedHeight === spriteHeight) return;
+  const spriteWidth = 72;
+  strandSprite.width = spriteWidth;
+  strandSprite.height = spriteHeight;
+  strandSpriteCtx.setTransform(1, 0, 0, 1, 0, 0);
+  strandSpriteCtx.clearRect(0, 0, spriteWidth, spriteHeight);
+  strandSpriteCtx.filter = "grayscale(1) brightness(1.85) contrast(1.18)";
+  strandSpriteCtx.drawImage(strandImage, 0, 0, spriteWidth, spriteHeight);
+  strandSpriteCtx.filter = "none";
+  bakedHeight = spriteHeight;
+}
+
 function buildStrands(width) {
-  const count = Math.max(1, Math.round(width / 40));
+  const count = Math.max(1, Math.round(width / 48));
   const step = width / count;
   const strandWidth = step * 0.52;
   strands = [];
@@ -70,7 +95,7 @@ function buildStrands(width) {
     });
   }
 
-  const backCount = Math.max(1, Math.round(width / 72));
+  const backCount = Math.max(1, Math.round(width / 110));
   const backSpan = width + 200;
   const backStep = backSpan / backCount;
   const backWidth = backStep * 0.92;
@@ -81,18 +106,6 @@ function buildStrands(width) {
       x: -100 + index * backStep,
       width: backWidth,
       factor: ((index % 3) - 1),
-    });
-  }
-
-  const bandCount = Math.max(1, Math.round(width / 110));
-  const bandWidth = width / bandCount;
-  backBands = [];
-
-  for (let index = 0; index < bandCount; index += 1) {
-    backBands.push({
-      x: index * bandWidth,
-      width: bandWidth + 1,
-      factor: ((index % 4) - 1.5) / 1.5,
     });
   }
 
@@ -121,7 +134,7 @@ function updateMotionTarget() {
   motionCtx.drawImage(video, 0, 0, motion.width, motion.height);
   const current = motionCtx.getImageData(0, 0, motion.width, motion.height).data;
   const prior = previousMotion;
-  previousMotion = new Uint8ClampedArray(current);
+  previousMotion = current;
   if (!prior) return;
 
   let weightX = 0;
@@ -147,12 +160,60 @@ function updateMotionTarget() {
   targetY = clamp((centroidY / (motion.height - 1)) * 2 - 1, -1, 1);
 }
 
+function applyLocalWind(speed, gust, direction) {
+  const radians = direction * Math.PI / 180;
+  const east = -Math.sin(radians);
+  const strength = clamp(speed / 40, 0, 1);
+  const gustiness = clamp((gust - speed) / 25, 0, 1);
+  windLean = east * (3 + strength * 14);
+  windFlutter = 1.5 + strength * 6 + gustiness * 5;
+  windPace = 0.35 + strength * 0.9;
+  windTravel = east >= 0 ? 1 : -1;
+}
+
+function windOffset(index) {
+  if (reducedMotion.matches) return 0;
+  const across = index * 0.38 * windTravel;
+  return windLean
+    + Math.sin(windTime * windPace - across) * windFlutter
+    + Math.sin(windTime * windPace * 0.37 - across * 0.4) * windFlutter * 0.4;
+}
+
+applyLocalWind(8.2, 13.7, 75);
+
+async function syncLocalWind() {
+  try {
+    const response = await fetch("https://api.open-meteo.com/v1/forecast?latitude=35.9606&longitude=-83.9207&current=wind_speed_10m,wind_direction_10m,wind_gusts_10m&wind_speed_unit=kmh");
+    if (!response.ok) return;
+    const report = await response.json();
+    const current = report.current;
+    if (!current) return;
+    applyLocalWind(current.wind_speed_10m, current.wind_gusts_10m, current.wind_direction_10m);
+  } catch (error) {
+    // Keep the last local reading if the forecast cannot be reached.
+  }
+}
+
+syncLocalWind();
+setInterval(syncLocalWind, 10 * 60 * 1000);
+
+function sceneSettled() {
+  return reducedMotion.matches
+    && !cameraOn
+    && Math.abs(targetX - viewX) < 0.002
+    && Math.abs(targetY - viewY) < 0.002;
+}
+
 function updateViewer() {
   frameCount += 1;
-
-  if (cameraOn && frameCount % 2 === 0) {
-    updateMotionTarget();
+  const now = performance.now();
+  if (lastFrame) {
+    const dt = Math.min(0.05, (now - lastFrame) / 1000);
+    if (!reducedMotion.matches) windTime += dt;
   }
+  lastFrame = now;
+
+  if (cameraOn && frameCount % 3 === 0) updateMotionTarget();
 
   const ease = reducedMotion.matches ? 1 : 0.08;
   viewX += (targetX - viewX) * ease;
@@ -160,25 +221,21 @@ function updateViewer() {
 }
 
 function drawStrandSet(ctx, set, height, shiftX, shiftY, originY = 0) {
-  ctx.save();
-  ctx.filter = "grayscale(1) brightness(1.85) contrast(1.18)";
-  set.forEach((strand) => {
-    ctx.drawImage(
-      strandImage,
-      strand.x + shiftX * strand.factor,
-      originY + shiftY * strand.factor,
-      strand.width,
-      height
-    );
-  });
-  ctx.restore();
-}
-
-function drawStrands(ctx, height) {
-  drawStrandSet(ctx, strands, height, 0, 0);
+  const base = ctx.getTransform();
+  for (let index = 0; index < set.length; index += 1) {
+    const strand = set[index];
+    const shear = windOffset(index) / height;
+    const x = strand.x + shiftX * strand.factor;
+    const y = originY + shiftY * strand.factor;
+    ctx.setTransform(base);
+    ctx.transform(1, 0, shear, 1, x, y);
+    ctx.drawImage(strandSprite, 0, 0, strand.width, height);
+  }
+  ctx.setTransform(base);
 }
 
 function drawCamera(width, height) {
+  cameraCtx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
   cameraCtx.clearRect(0, 0, width, height);
   cameraCtx.save();
   cameraCtx.translate(width, 0);
@@ -187,92 +244,53 @@ function drawCamera(width, height) {
   const fitted = coverFit(video.videoWidth, video.videoHeight, width, height);
   cameraCtx.drawImage(video, fitted.x, fitted.y, fitted.width, fitted.height);
   cameraCtx.restore();
-  cameraCtx.filter = "none";
 }
 
 function paintSlices(height) {
-  maskCtx.save();
+  const scale = pixelRatio;
   maskCtx.globalCompositeOperation = "source-atop";
   maskCtx.globalAlpha = 0.82;
 
-  strands.forEach((strand) => {
+  for (let index = 0; index < strands.length; index += 1) {
+    const strand = strands[index];
     const offsetX = viewX * 34 * strand.factor;
     const offsetY = viewY * 22 * strand.factor;
+    const shear = windOffset(index) / height;
+    maskCtx.setTransform(scale, 0, shear * scale, scale, strand.x * scale, 0);
     maskCtx.drawImage(
       cameraFrame,
-      (strand.x + offsetX) * pixelRatio,
-      offsetY * pixelRatio,
-      strand.width * pixelRatio,
-      height * pixelRatio,
-      strand.x,
+      (strand.x + offsetX) * scale,
+      offsetY * scale,
+      strand.width * scale,
+      height * scale,
+      0,
       0,
       strand.width,
       height
     );
-  });
+  }
 
-  maskCtx.restore();
+  maskCtx.setTransform(scale, 0, 0, scale, 0, 0);
+  maskCtx.globalAlpha = 1;
+  maskCtx.globalCompositeOperation = "source-over";
 }
 
-function paintFoilPass(width, height, shiftX, shiftY, operation, alpha) {
-  foilCtx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
-  foilCtx.clearRect(0, 0, width, height);
-  foilCtx.globalCompositeOperation = "source-over";
-  foilCtx.globalAlpha = 1;
-  drawStrandSet(foilCtx, strands, height, shiftX, shiftY);
-  foilCtx.globalCompositeOperation = "destination-in";
-  foilCtx.drawImage(mask, 0, 0, width, height);
-
-  maskCtx.save();
-  maskCtx.globalCompositeOperation = operation;
-  maskCtx.globalAlpha = alpha;
-  maskCtx.drawImage(foil, 0, 0, width, height);
-  maskCtx.restore();
-}
-
-function paintTexture(width, height) {
-  const live = cameraLive();
-  paintFoilPass(width, height, viewX * 14, viewY * 20, live ? "overlay" : "soft-light", live ? 0.8 : 0.5);
-  if (!live) return;
-  paintFoilPass(width, height, viewX * -8, viewY * -12, "multiply", 0.34);
-}
-
-function paintGlints(height) {
-  maskCtx.save();
-  maskCtx.globalCompositeOperation = "source-atop";
+function paintGlint(width, height) {
   const strength = 0.16 + Math.abs(viewX) * 0.7;
+  const centre = height * (0.5 + viewY * 0.28);
   const band = height * 0.22;
-
-  strands.forEach((strand, index) => {
-    const centre = height * (0.5 + viewY * 0.28 + (((index % 5) - 2) / 2) * 0.1);
-    const gradient = maskCtx.createLinearGradient(0, centre - band, 0, centre + band);
-    gradient.addColorStop(0, "rgba(255, 255, 255, 0)");
-    gradient.addColorStop(0.5, `rgba(255, 255, 255, ${strength})`);
-    gradient.addColorStop(1, "rgba(255, 255, 255, 0)");
-    maskCtx.fillStyle = gradient;
-    maskCtx.fillRect(strand.x, 0, strand.width, height);
-  });
-
-  maskCtx.restore();
-}
-
-function drawBackgroundPlate(width, height) {
-  backCtx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
-  backCtx.clearRect(0, 0, width, height);
-  backCtx.save();
-  backCtx.translate(width, 0);
-  backCtx.scale(-1, 1);
-  backCtx.filter = "grayscale(1) contrast(0.62) brightness(1.36)";
-  const fitted = coverFit(video.videoWidth, video.videoHeight, width, height);
-  const zoom = 1.35;
-  const plateWidth = fitted.width * zoom;
-  const plateHeight = fitted.height * zoom;
-  backCtx.drawImage(video, (width - plateWidth) / 2, (height - plateHeight) / 2, plateWidth, plateHeight);
-  backCtx.restore();
-  backCtx.filter = "none";
+  const gradient = maskCtx.createLinearGradient(0, centre - band, 0, centre + band);
+  gradient.addColorStop(0, "rgba(255, 255, 255, 0)");
+  gradient.addColorStop(0.5, `rgba(255, 255, 255, ${strength})`);
+  gradient.addColorStop(1, "rgba(255, 255, 255, 0)");
+  maskCtx.globalCompositeOperation = "source-atop";
+  maskCtx.fillStyle = gradient;
+  maskCtx.fillRect(0, 0, width, height);
+  maskCtx.globalCompositeOperation = "source-over";
 }
 
 function drawBackground(width, height) {
+  viewCtx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
   const originX = width * (0.5 - viewX * 0.22);
   const originY = height * (0.42 - viewY * 0.18);
   const background = viewCtx.createRadialGradient(
@@ -297,73 +315,93 @@ function drawBackground(width, height) {
     return;
   }
 
-  drawBackgroundPlate(width, height);
+  viewCtx.save();
+  viewCtx.translate(width, 0);
+  viewCtx.scale(-1, 1);
+  viewCtx.filter = "grayscale(1) contrast(0.62) brightness(1.36)";
+  const fitted = coverFit(video.videoWidth, video.videoHeight, width, height);
+  const zoom = 1.35;
+  const plateWidth = fitted.width * zoom;
+  const plateHeight = fitted.height * zoom;
+  viewCtx.drawImage(
+    video,
+    (width - plateWidth) / 2 + viewX * 40,
+    (height - plateHeight) / 2 - viewY * 24,
+    plateWidth,
+    plateHeight
+  );
+  viewCtx.restore();
+}
 
-  backBands.forEach((band) => {
-    const slide = -viewX * (28 + 46 * band.factor);
-    const rise = -viewY * (18 + 16 * band.factor);
-    viewCtx.drawImage(
-      backFrame,
-      (band.x + slide) * pixelRatio,
-      rise * pixelRatio,
-      band.width * pixelRatio,
-      height * pixelRatio,
-      band.x,
-      0,
-      band.width,
-      height
-    );
-  });
+function placePanel() {
+  const travel = reducedMotion.matches ? 6 : 12;
+  const x = (-viewX * travel).toFixed(1);
+  const y = (-viewY * travel * 0.75).toFixed(1);
+  if (x === panelX && y === panelY) return;
+  panelX = x;
+  panelY = y;
+  panel.style.transform = `translate(${x}px, ${y}px)`;
 }
 
 function drawFrame(width, height) {
+  drawBackground(width, height);
+
+  maskCtx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+  maskCtx.globalAlpha = 1;
+  maskCtx.globalCompositeOperation = "source-over";
   maskCtx.clearRect(0, 0, width, height);
-  drawStrands(maskCtx, height);
+  drawStrandSet(maskCtx, strands, height, 0, 0);
 
   if (cameraLive()) {
     drawCamera(width, height);
     paintSlices(height);
   }
 
-  paintTexture(width, height);
-  paintGlints(height);
-  drawBackground(width, height);
+  paintGlint(width, height);
 
-  viewCtx.save();
-  viewCtx.translate(viewX * 14, viewY * 10);
-  viewCtx.shadowColor = "rgba(0, 0, 0, 0.55)";
-  viewCtx.shadowBlur = reducedMotion.matches ? 8 : 18;
-  viewCtx.shadowOffsetX = viewX * 12;
-  viewCtx.shadowOffsetY = viewY * 6;
-  viewCtx.drawImage(mask, 0, 0, width, height);
-  viewCtx.restore();
-
-  const travel = reducedMotion.matches ? 6 : 12;
-  panel.style.transform = `translate(${(-viewX * travel).toFixed(2)}px, ${(-viewY * travel * 0.75).toFixed(2)}px)`;
+  const shiftX = viewX * 14;
+  const shiftY = viewY * 10;
+  viewCtx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+  viewCtx.globalAlpha = 0.25;
+  viewCtx.drawImage(mask, shiftX + 7, shiftY + 10, width, height);
+  viewCtx.globalAlpha = 1;
+  viewCtx.drawImage(mask, shiftX, shiftY, width, height);
+  placePanel();
 }
 
 function frame() {
+  if (!running) return;
+
   const width = window.innerWidth;
   const height = window.innerHeight;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  pixelRatio = dpr;
+  pixelRatio = bufferRatio(width);
 
-  resizeCanvas(view, viewCtx, width, height, dpr);
-  resizeCanvas(mask, maskCtx, width, height, dpr);
-  resizeCanvas(foil, foilCtx, width, height, dpr);
-  resizeCanvas(cameraFrame, cameraCtx, width, height, dpr);
-  resizeCanvas(backFrame, backCtx, width, height, dpr);
+  resizeCanvas(view, viewCtx, width, height, pixelRatio);
+  resizeCanvas(mask, maskCtx, width, height, pixelRatio);
+  if (cameraOn) resizeCanvas(cameraFrame, cameraCtx, width, height, pixelRatio);
+  else if (cameraFrame.width > 1) {
+    cameraFrame.width = 1;
+    cameraFrame.height = 1;
+  }
 
   if (width !== layoutWidth) buildStrands(width);
+  bakeStrand(height);
 
   updateViewer();
   drawFrame(width, height);
+
+  if (sceneSettled() || document.hidden) {
+    running = false;
+    return;
+  }
+
   requestAnimationFrame(frame);
 }
 
 function start() {
   if (running) return;
   running = true;
+  lastFrame = 0;
   requestAnimationFrame(frame);
 }
 
@@ -376,17 +414,20 @@ function pointerPosition(event) {
 window.addEventListener("pointermove", (event) => {
   if (cameraOn) return;
   pointerPosition(event);
+  start();
 });
 
 window.addEventListener("pointerdown", (event) => {
   if (cameraOn || event.target === cameraButton) return;
   pointerPosition(event);
+  start();
 });
 
 window.addEventListener("pointerleave", () => {
   if (cameraOn) return;
   targetX = 0;
   targetY = 0;
+  start();
 });
 
 async function enableCamera() {
@@ -413,6 +454,7 @@ async function enableCamera() {
     previousMotion = null;
     cameraButton.textContent = "Turn off camera";
     setStatus("Camera on. Move in front of it and the curtain follows.");
+    start();
   } catch (error) {
     cameraOn = false;
     const blocked = error && (error.name === "NotAllowedError" || error.name === "PermissionDeniedError" || error.name === "SecurityError");
@@ -438,6 +480,7 @@ function disableCamera() {
   targetY = 0;
   cameraButton.textContent = "Turn on camera";
   setStatus("Camera off. Move the pointer to shift the curtain.");
+  start();
 }
 
 cameraButton.addEventListener("click", () => {
@@ -452,6 +495,11 @@ strandImage.onerror = () => {
 
 window.addEventListener("resize", () => {
   layoutWidth = 0;
+  start();
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) start();
 });
 
 if (strandImage.complete && strandImage.naturalWidth) start();

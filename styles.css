@@ -2,7 +2,7 @@
   --ink: #0b0e13;
   --silver: #e3e6ea;
   --dim: #8d96a3;
-  --panel: rgba(11, 14, 19, 0.72);
+  --panel: rgba(11, 14, 19, 0.9);
 }
 
 *,
@@ -55,10 +55,7 @@ body {
   border: 1px solid rgba(227, 230, 234, 0.16);
   border-radius: 1rem;
   background: var(--panel);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
   touch-action: manipulation;
-  will-change: transform;
 }
 
 h1 {
