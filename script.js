@@ -36,14 +36,13 @@ let stream = null;
 let previousMotion = null;
 let frameCount = 0;
 let running = false;
-let windTime = 0;
+let windClock = 0;
 let lastFrame = 0;
-let windLean = -5.7;
-let windFlutter = 3.8;
-let windPace = 0.53;
-let windTravel = -1;
+let windVector = { x: 0.2, y: 0.85, strength: 6 };
 let panelX = "";
 let panelY = "";
+
+const strandBleed = 96;
 
 function setStatus(message) {
   statusLine.textContent = message;
@@ -161,42 +160,84 @@ function updateMotionTarget() {
   targetY = clamp((centroidY / (motion.height - 1)) * 2 - 1, -1, 1);
 }
 
-function applyLocalWind(speed, gust, direction) {
-  const radians = direction * Math.PI / 180;
-  const east = -Math.sin(radians);
-  const strength = clamp(speed / 40, 0, 1);
-  const gustiness = clamp((gust - speed) / 25, 0, 1);
-  windLean = east * (3 + strength * 14);
-  windFlutter = 1.5 + strength * 6 + gustiness * 5;
-  windPace = 0.35 + strength * 0.9;
-  windTravel = east >= 0 ? 1 : -1;
+function blowVector(degrees, metersPerSecond) {
+  const radians = (degrees * Math.PI) / 180;
+  const speed = Math.max(0, Math.min(metersPerSecond, 16));
+  return {
+    x: -Math.sin(radians),
+    y: Math.cos(radians),
+    strength: 4 + speed * 0.85,
+  };
 }
 
-function windOffset(index) {
-  if (reducedMotion.matches) return 0;
-  const across = index * 0.38 * windTravel;
-  return windLean
-    + Math.sin(windTime * windPace - across) * windFlutter
-    + Math.sin(windTime * windPace * 0.37 - across * 0.4) * windFlutter * 0.4;
+function gustPass(x, delay = 0) {
+  const width = Math.max(window.innerWidth, 1);
+  const blow = clamp((windVector.strength - 4) / 0.85, 0, 16);
+  const sweep = 4.2 - blow * 0.04;
+  const quiet = 1.35;
+  const cycle = sweep + quiet;
+  let t = windClock / 60 - delay;
+  t = ((t % cycle) + cycle) % cycle;
+  if (t >= sweep) return 0;
+
+  const direction = windVector.x < 0 ? -1 : 1;
+  const progress = t / sweep;
+  const margin = width * 0.32;
+  const start = direction > 0 ? -margin : width + margin;
+  const end = direction > 0 ? width + margin : -margin;
+  const front = start + (end - start) * progress;
+  const band = Math.max(140, width * 0.18);
+  const d = (x - front) / band;
+  return Math.exp(-d * d * 1.8);
 }
 
-applyLocalWind(8.2, 13.7, 75);
+function tinselFlutter(x, y, index, delay = 0) {
+  if (reducedMotion.matches) return { x: 0, y: 0, lean: 0 };
 
-async function syncLocalWind() {
+  const hit = gustPass(x, delay);
+  if (hit < 0.004) return { x: 0, y: 0, lean: 0 };
+
+  const direction = windVector.x < 0 ? -1 : 1;
+  const push = (3.2 + windVector.strength * 0.45) * hit;
+
+  return {
+    x: direction * push,
+    y: 0,
+    lean: direction * hit * (0.18 + windVector.strength * 0.012),
+  };
+}
+
+async function readPlace() {
   try {
-    const response = await fetch("https://api.open-meteo.com/v1/forecast?latitude=35.9606&longitude=-83.9207&current=wind_speed_10m,wind_direction_10m,wind_gusts_10m&wind_speed_unit=kmh");
-    if (!response.ok) return;
-    const report = await response.json();
-    const current = report.current;
-    if (!current) return;
-    applyLocalWind(current.wind_speed_10m, current.wind_gusts_10m, current.wind_direction_10m);
+    const place = await fetch("https://get.geojs.io/v1/ip/geo.json").then((response) => response.json());
+    const lat = Number(place.latitude);
+    const lon = Number(place.longitude);
+    if (Number.isFinite(lat) && Number.isFinite(lon)) return { lat, lon };
   } catch (error) {
-    // Keep the last local reading if the forecast cannot be reached.
+    // The curtain keeps a resting breeze if the address cannot be placed.
+  }
+  return { lat: 40.71, lon: -74.01 };
+}
+
+async function loadWind() {
+  try {
+    const place = await readPlace();
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${place.lat}&longitude=${place.lon}&current=wind_speed_10m,wind_direction_10m,wind_gusts_10m&wind_speed_unit=ms`;
+    const response = await fetch(url);
+    if (!response.ok) return;
+    const data = await response.json();
+    const current = data.current || {};
+    const speed = Number(current.wind_gusts_10m || current.wind_speed_10m || 3);
+    const direction = Number(current.wind_direction_10m || 0);
+    if (!Number.isFinite(speed) || !Number.isFinite(direction)) return;
+    windVector = blowVector(direction, speed);
+  } catch (error) {
+    // Keep the last breeze if the forecast cannot be reached.
   }
 }
 
-syncLocalWind();
-setInterval(syncLocalWind, 10 * 60 * 1000);
+loadWind();
+setInterval(loadWind, 10 * 60 * 1000);
 
 function sceneSettled() {
   return reducedMotion.matches
@@ -210,7 +251,7 @@ function updateViewer() {
   const now = performance.now();
   if (lastFrame) {
     const dt = Math.min(0.05, (now - lastFrame) / 1000);
-    if (!reducedMotion.matches) windTime += dt;
+    if (!reducedMotion.matches) windClock += dt * 60;
   }
   lastFrame = now;
 
@@ -221,13 +262,14 @@ function updateViewer() {
   viewY += (targetY - viewY) * ease;
 }
 
-function drawStrandSet(ctx, set, height, shiftX, shiftY, originY = 0) {
+function drawStrandSet(ctx, set, height, shiftX, shiftY, originY = 0, phaseY = height * 0.45, delay = 0) {
   const base = ctx.getTransform();
   for (let index = 0; index < set.length; index += 1) {
     const strand = set[index];
-    const shear = windOffset(index) / height;
-    const x = strand.x + shiftX * strand.factor;
-    const y = originY + shiftY * strand.factor;
+    const flutter = tinselFlutter(strand.x + strand.width * 0.5, phaseY, index, delay);
+    const shear = flutter.lean * 0.05;
+    const x = strand.x + shiftX * strand.factor + flutter.x;
+    const y = originY + shiftY * strand.factor + flutter.y;
     ctx.setTransform(base);
     ctx.transform(1, 0, shear, 1, x, y);
     ctx.drawImage(strandSprite, 0, 0, strand.width, height);
@@ -256,18 +298,28 @@ function paintSlices(height) {
     const strand = strands[index];
     const offsetX = viewX * 34 * strand.factor;
     const offsetY = viewY * 22 * strand.factor;
-    const shear = windOffset(index) / height;
-    maskCtx.setTransform(scale, 0, shear * scale, scale, strand.x * scale, 0);
+    const flutter = tinselFlutter(strand.x + strand.width * 0.5, height * 0.45, index);
+    const shear = flutter.lean * 0.05;
+    const drawHeight = height + strandBleed * 2;
+    const originY = -strandBleed;
+    maskCtx.setTransform(
+      scale,
+      0,
+      shear * scale,
+      scale,
+      (strand.x + flutter.x) * scale,
+      (originY + flutter.y) * scale
+    );
     maskCtx.drawImage(
       cameraFrame,
       (strand.x + offsetX) * scale,
-      offsetY * scale,
+      (offsetY + originY) * scale,
       strand.width * scale,
-      height * scale,
+      drawHeight * scale,
       0,
       0,
       strand.width,
-      height
+      drawHeight
     );
   }
 
@@ -311,7 +363,7 @@ function drawBackground(width, height) {
     viewCtx.save();
     viewCtx.globalAlpha = 0.22;
     viewCtx.translate(-viewX * 52, -viewY * 34);
-    drawStrandSet(viewCtx, backStrands, height + 90, viewX * -18, viewY * -16, -40);
+    drawStrandSet(viewCtx, backStrands, height + 180, viewX * -18, viewY * -16, -90, height * 0.45, 0.22);
     viewCtx.restore();
     return;
   }
@@ -351,7 +403,7 @@ function drawFrame(width, height) {
   maskCtx.globalAlpha = 1;
   maskCtx.globalCompositeOperation = "source-over";
   maskCtx.clearRect(0, 0, width, height);
-  drawStrandSet(maskCtx, strands, height, 0, 0);
+  drawStrandSet(maskCtx, strands, height + strandBleed * 2, 0, 0, -strandBleed, height * 0.45);
 
   if (cameraLive()) {
     drawCamera(width, height);
