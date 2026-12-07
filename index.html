@@ -6,9 +6,6 @@
   <meta name="theme-color" content="#2a333e">
   <title>Tinsel curtain</title>
   <link rel="preload" href="strand.png" as="image">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -16,12 +13,10 @@
   <video id="camera" playsinline muted></video>
   <button type="button" id="export-button">Export</button>
 
-  <section class="panel" aria-labelledby="title">
-    <h1 id="title">Tinsel curtain</h1>
-    <p>Turn the camera on. The video fills the space behind the foil, and the two layers shift in different directions.</p>
+  <section class="panel">
     <button type="button" id="camera-button">Turn on camera</button>
-    <p id="status" class="status" aria-live="polite">Camera off. Move the pointer to shift the curtain.</p>
   </section>
+  <p id="status" class="status" aria-live="polite">Camera off. Move the pointer to shift the curtain.</p>
 
   <script src="script.js"></script>
 </body>

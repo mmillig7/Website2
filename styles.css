@@ -17,7 +17,11 @@ body {
   height: 100%;
   background: #2a333e;
   color: var(--silver);
-  font-family: "Bricolage Grotesque", "Avenir Next", "Segoe UI", sans-serif;
+  font-family: "Atlas Grotesk Thin", "Atlas Grotesk", sans-serif;
+  font-weight: 100;
+  font-synthesis: none;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 body {
@@ -48,6 +52,10 @@ body.camera-on .panel {
   display: none;
 }
 
+button {
+  text-transform: uppercase;
+}
+
 #export-button {
   position: fixed;
   z-index: 2;
@@ -60,9 +68,8 @@ body.camera-on .panel {
   color: var(--silver);
   font: inherit;
   font-size: 0.75rem;
-  font-weight: 600;
+  font-weight: 100;
   line-height: 1.2;
-  letter-spacing: 0.02em;
   cursor: pointer;
   touch-action: manipulation;
 }
@@ -82,33 +89,19 @@ body.camera-on .panel {
   z-index: 2;
   left: max(1rem, env(safe-area-inset-left));
   bottom: max(1rem, env(safe-area-inset-bottom));
-  width: min(18.5rem, calc(100vw - max(1rem, env(safe-area-inset-left)) - max(1rem, env(safe-area-inset-right))));
+  width: max-content;
+  max-width: calc(100vw - max(1rem, env(safe-area-inset-left)) - max(1rem, env(safe-area-inset-right)));
   margin: 0;
-  padding: 0.9rem 1rem 1rem;
+  padding: 0.7rem;
   border: 1px solid rgba(227, 230, 234, 0.16);
   border-radius: 1rem;
   background: var(--panel);
   touch-action: manipulation;
 }
 
-h1 {
-  margin: 0 0 0.35rem;
-  font-size: 1.2rem;
-  font-weight: 600;
-  letter-spacing: -0.03em;
-  line-height: 1.15;
-}
-
-.panel p {
-  margin: 0;
-  color: var(--dim);
-  font-size: 0.95rem;
-  line-height: 1.4;
-}
-
 #camera-button {
   display: inline-block;
-  margin-top: 0.85rem;
+  margin: 0;
   padding: 0.62rem 1.05rem;
   border: 0;
   border-radius: 999px;
@@ -116,7 +109,7 @@ h1 {
   color: var(--ink);
   font: inherit;
   font-size: 0.95rem;
-  font-weight: 600;
+  font-weight: 100;
   line-height: 1.2;
   cursor: pointer;
 }
@@ -137,17 +130,18 @@ h1 {
 }
 
 .status {
-  min-height: 2.7em;
-  margin-top: 0.75rem;
-  font-size: 0.85rem;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 @media (max-width: 420px) {
-  h1 {
-    font-size: 1.05rem;
-  }
-
-  .panel p,
   #camera-button {
     font-size: 0.9rem;
   }
